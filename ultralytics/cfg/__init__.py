@@ -434,9 +434,12 @@ def smart_value(v):
     elif v_lower == "false":
         return False
     else:
-        with contextlib.suppress(Exception):
-            return eval(v)
-        return v
+        # Use safe_eval instead of eval to prevent code execution
+        from ultralytics.utils.security import safe_eval, SecurityError
+        try:
+            return safe_eval(v)
+        except SecurityError:
+            return v
 
 
 def entrypoint(debug=""):

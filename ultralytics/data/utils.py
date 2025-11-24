@@ -331,9 +331,23 @@ def check_det_dataset(dataset, autodownload=True):
                 safe_download(url=s, dir=DATASETS_DIR, delete=True)
             elif s.startswith("bash "):  # bash script
                 LOGGER.info(f"Running {s} ...")
-                r = os.system(s)
+                # Use safe_subprocess instead of os.system to prevent command injection
+                from ultralytics.utils.security import safe_subprocess, SecurityError
+                try:
+                    # Remove 'bash ' prefix and execute safely
+                    cmd = s[5:].strip()
+                    result = safe_subprocess(["bash", "-c", cmd], timeout=600)
+                    r = result.returncode
+                except SecurityError as e:
+                    LOGGER.error(f"Security error executing command: {e}")
+                    r = 1
             else:  # python script
-                exec(s, {"yaml": data})
+                # SECURITY: exec() removed - use explicit YAML parsing instead
+                LOGGER.warning(
+                    f"Python script execution disabled for security. "
+                    f"Please use direct YAML configuration: {s}"
+                )
+                r = 1
             dt = f"({round(time.time() - t, 1)}s)"
             s = f"success ✅ {dt}, saved to {colorstr('bold', DATASETS_DIR)}" if r in (0, None) else f"failure {dt} ❌"
             LOGGER.info(f"Dataset download {s}\n")

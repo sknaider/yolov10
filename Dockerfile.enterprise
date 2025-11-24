@@ -1,0 +1,92 @@
+# Ultralytics YOLO 🚀 Enterprise Docker Image
+# Multi-stage build for optimized production deployment
+
+# ========================================
+# Stage 1: Builder
+# ========================================
+FROM python:3.9-slim as builder
+
+LABEL maintainer="YOLOv10 Enterprise Team"
+LABEL description="Enterprise YOLOv10 Builder Stage"
+
+WORKDIR /build
+
+# Install build dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    build-essential \
+    cmake \
+    git \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender-dev \
+    libgomp1 \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy requirements
+COPY requirements.txt .
+
+# Build wheels for faster installation
+RUN pip install --upgrade pip && \
+    pip wheel --no-cache-dir --wheel-dir /wheels -r requirements.txt
+
+# ========================================
+# Stage 2: Runtime
+# ========================================
+FROM python:3.9-slim
+
+LABEL maintainer="YOLOv10 Enterprise Team"
+LABEL description="Enterprise YOLOv10 Production Image"
+LABEL version="1.0.0"
+
+# Create non-root user for security
+RUN groupadd -r yolo && useradd -r -g yolo -u 1000 yolo && \
+    mkdir -p /app /data /models && \
+    chown -R yolo:yolo /app /data /models
+
+WORKDIR /app
+
+# Install runtime dependencies only
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    libglib2.0-0 \
+    libsm6 \
+    libxext6 \
+    libxrender1 \
+    libgomp1 \
+    curl \
+    && rm -rf /var/lib/apt/lists/*
+
+# Copy wheels from builder
+COPY --from=builder /wheels /wheels
+
+# Install Python packages from wheels
+RUN pip install --no-cache /wheels/* && \
+    rm -rf /wheels
+
+# Copy application code
+COPY --chown=yolo:yolo ultralytics /app/ultralytics
+COPY --chown=yolo:yolo setup.py /app/
+COPY --chown=yolo:yolo README.md /app/
+
+# Install application
+RUN pip install --no-cache -e .
+
+# Switch to non-root user
+USER yolo
+
+# Expose ports
+EXPOSE 8000 9090
+
+# Health check
+HEALTHCHECK --interval=30s --timeout=10s --start-period=5s --retries=3 \
+    CMD curl -f http://localhost:8000/health || exit 1
+
+# Environment variables
+ENV PYTHONUNBUFFERED=1 \
+    ENVIRONMENT=production \
+    API_HOST=0.0.0.0 \
+    API_PORT=8000 \
+    PROMETHEUS_PORT=9090
+
+# Run application
+CMD ["python", "-m", "ultralytics.api.app"]

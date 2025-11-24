@@ -861,28 +861,49 @@ class Exporter:
         """YOLOv8 Edge TPU export https://coral.ai/docs/edgetpu/models-intro/."""
         LOGGER.warning(f"{prefix} WARNING ⚠️ Edge TPU known bug https://github.com/ultralytics/ultralytics/issues/1185")
 
-        cmd = "edgetpu_compiler --version"
+        from ultralytics.utils.security import safe_subprocess, SecurityError
+
+        cmd = ["edgetpu_compiler", "--version"]
         help_url = "https://coral.ai/docs/edgetpu/compiler/"
         assert LINUX, f"export only supported on Linux. See {help_url}"
-        if subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=True).returncode != 0:
+
+        try:
+            result = subprocess.run(cmd, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False)
+            if result.returncode != 0:
+                raise FileNotFoundError("Edge TPU compiler not found")
+        except (FileNotFoundError, subprocess.CalledProcessError):
             LOGGER.info(f"\n{prefix} export requires Edge TPU compiler. Attempting install from {help_url}")
-            sudo = subprocess.run("sudo --version >/dev/null", shell=True).returncode == 0  # sudo installed on system
-            for c in (
-                "curl https://packages.cloud.google.com/apt/doc/apt-key.gpg | sudo apt-key add -",
-                'echo "deb https://packages.cloud.google.com/apt coral-edgetpu-stable main" | '
-                "sudo tee /etc/apt/sources.list.d/coral-edgetpu.list",
-                "sudo apt-get update",
-                "sudo apt-get install edgetpu-compiler",
-            ):
-                subprocess.run(c if sudo else c.replace("sudo ", ""), shell=True, check=True)
-        ver = subprocess.run(cmd, shell=True, capture_output=True, check=True).stdout.decode().split()[-1]
+            try:
+                sudo_check = subprocess.run(["sudo", "--version"], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, shell=False)
+                sudo = sudo_check.returncode == 0
+            except FileNotFoundError:
+                sudo = False
+
+            install_commands = [
+                ["bash", "-c", "curl https://packages.cloud.google.com/apt/doc/apt-key.gpg | sudo apt-key add -"] if sudo else ["bash", "-c", "curl https://packages.cloud.google.com/apt/doc/apt-key.gpg | apt-key add -"],
+                ["bash", "-c", 'echo "deb https://packages.cloud.google.com/apt coral-edgetpu-stable main" | sudo tee /etc/apt/sources.list.d/coral-edgetpu.list'] if sudo else ["bash", "-c", 'echo "deb https://packages.cloud.google.com/apt coral-edgetpu-stable main" | tee /etc/apt/sources.list.d/coral-edgetpu.list'],
+                ["sudo", "apt-get", "update"] if sudo else ["apt-get", "update"],
+                ["sudo", "apt-get", "install", "-y", "edgetpu-compiler"] if sudo else ["apt-get", "install", "-y", "edgetpu-compiler"],
+            ]
+            for install_cmd in install_commands:
+                subprocess.run(install_cmd, check=True, shell=False)
+
+        ver_result = subprocess.run(cmd, capture_output=True, check=True, shell=False, text=True)
+        ver = ver_result.stdout.split()[-1]
 
         LOGGER.info(f"\n{prefix} starting export with Edge TPU compiler {ver}...")
         f = str(tflite_model).replace(".tflite", "_edgetpu.tflite")  # Edge TPU model
 
-        cmd = f'edgetpu_compiler -s -d -k 10 --out_dir "{Path(f).parent}" "{tflite_model}"'
-        LOGGER.info(f"{prefix} running '{cmd}'")
-        subprocess.run(cmd, shell=True)
+        cmd = [
+            "edgetpu_compiler",
+            "-s",
+            "-d",
+            "-k", "10",
+            "--out_dir", str(Path(f).parent),
+            str(tflite_model)
+        ]
+        LOGGER.info(f"{prefix} running '{' '.join(cmd)}'")
+        subprocess.run(cmd, shell=False, check=True)
         self._add_tflite_metadata(f)
         return f, None
 
